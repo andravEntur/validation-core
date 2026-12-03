@@ -70,15 +70,10 @@ message ValidationRule {
       example: {yaml: "3"}
     }
   ];
-  // How this version is run: `ACTIVE` for the live version, `SHADOW` for a version that is only
-  // being observed, whose results must not count towards any verdict or official score. Always
-  // set; a rule with `RULE_MODE_UNSPECIFIED` is invalid and must be rejected.
-  RuleMode mode = 11 [
-    (google.api.field_behavior) = OUTPUT_ONLY,
-    (gnostic.openapi.v3.property) = {
-      example: {yaml: "\"ACTIVE\""}
-    }
-  ];
+  // Whether a version's results count is said by the list it is sent in (`validation_rules` or
+  // `shadow_rules`, `results` or `shadow_results`), not by a field of the rule.
+  reserved 11;
+  reserved "mode";
 
   // The id of the validation rule, an opaque string shared by all its versions:
   // `(rule_id, version)` identifies one version. Empty when the producer doesn't set it.

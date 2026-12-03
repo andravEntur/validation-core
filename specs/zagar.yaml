@@ -184,7 +184,9 @@ paths:
             description: |-
                 List the rule-by-rule results of a validation job, across every stage. Each result carries
                  its own rule-attributed findings; dataset-wide findings with no rule to attribute them to are
-                 instead on that stage's entry in GetValidationJob's `stages`.
+                 instead on that stage's entry in GetValidationJob's `stages`. Lists the official results, or with
+                 `shadow` the shadow results: what versions that are not live yet found, which never count
+                 towards the verdict or an official score.
 
                  The request is paginated with a default page size of 100.
             operationId: ValidationJobService_ListResults
@@ -218,6 +220,14 @@ paths:
                      `incomplete` is - sorting by it always places a result without one last, regardless of direction.
                 schema:
                     type: string
+              - name: shadow
+                in: query
+                description: |-
+                    List the job's shadow results instead of its official ones: what versions that are not live
+                     yet found, kept out of the verdict and official scores, as in ValidationProgress's
+                     `shadow_results`.
+                schema:
+                    type: boolean
             responses:
                 '200':
                     description: OK
@@ -453,7 +463,6 @@ components:
                         description: Validates the file against its XSD.
                         owner: 2
                         version: 3
-                        mode: ACTIVE
                         ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                         xsdRule:
                             message: File does not match its XSD.
@@ -619,7 +628,6 @@ components:
                     description: Validates the file against its XSD.
                     owner: 2
                     version: 3
-                    mode: ACTIVE
                     ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                     xsdRule:
                         message: File does not match its XSD.
@@ -814,19 +822,6 @@ components:
                          its content once a version has left DRAFT is a new version. Unset (0) when the producer doesn't
                          version its rules.
                     format: int32
-                mode:
-                    readOnly: true
-                    example: ACTIVE
-                    enum:
-                      - RULE_MODE_UNSPECIFIED
-                      - ACTIVE
-                      - SHADOW
-                    type: string
-                    description: |-
-                        How this version is run: `ACTIVE` for the live version, `SHADOW` for a version that is only
-                         being observed, whose results must not count towards any verdict or official score. Always
-                         set; a rule with `RULE_MODE_UNSPECIFIED` is invalid and must be rejected.
-                    format: enum
                 ruleId:
                     readOnly: true
                     example: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
@@ -915,7 +910,6 @@ components:
                 description: Validates the file against its XSD.
                 owner: 2
                 version: 3
-                mode: ACTIVE
                 ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                 xsdRule:
                     message: File does not match its XSD.

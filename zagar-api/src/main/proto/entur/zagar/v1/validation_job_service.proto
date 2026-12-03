@@ -40,7 +40,9 @@ service ValidationJobService {
 
   // List the rule-by-rule results of a validation job, across every stage. Each result carries
   // its own rule-attributed findings; dataset-wide findings with no rule to attribute them to are
-  // instead on that stage's entry in GetValidationJob's `stages`.
+  // instead on that stage's entry in GetValidationJob's `stages`. Lists the official results, or with
+  // `shadow` the shadow results: what versions that are not live yet found, which never count
+  // towards the verdict or an official score.
   //
   // The request is paginated with a default page size of 100.
   rpc ListResults(ListResultsRequest) returns (ListResultsResponse) {
@@ -147,6 +149,12 @@ message ListResultsRequest {
   // `incomplete` is - sorting by it always places a result without one last, regardless of direction.
   string order_by = 4 [(gnostic.openapi.v3.property) = {
     example: {yaml: "\"startTime\""}
+  }];
+  // List the job's shadow results instead of its official ones: what versions that are not live
+  // yet found, kept out of the verdict and official scores, as in ValidationProgress's
+  // `shadow_results`.
+  bool shadow = 5 [(gnostic.openapi.v3.property) = {
+    example: {yaml: "true"}
   }];
 }
 

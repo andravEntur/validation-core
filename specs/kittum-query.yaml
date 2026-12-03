@@ -276,13 +276,12 @@ components:
                         owner: 2
                         ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                         version: 4
-                        mode: SHADOW
                     type: array
                     items:
                         $ref: '#/components/schemas/ValidationRule'
                     description: |-
                         The shadow versions of rules in scope, in no particular order: versions that are being
-                         observed on real deliveries but are not live. Each has `mode` SHADOW and its own `version`,
+                         observed on real deliveries but are not live. Each has its own `version`,
                          and carries the `rule_id` of the rule it is a version of, so a rule can appear both in
                          `validation_rules` (its live version) and here (its next one). They must be run apart from
                          `validation_rules`, and their results kept out of any verdict or official score.
@@ -306,7 +305,6 @@ components:
                     owner: 2
                     ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                     version: 4
-                    mode: SHADOW
         ProblemDetail:
             description: RFC 9457 Problem Details for HTTP APIs.
             required:
@@ -458,19 +456,6 @@ components:
                          its content once a version has left DRAFT is a new version. Unset (0) when the producer doesn't
                          version its rules.
                     format: int32
-                mode:
-                    readOnly: true
-                    example: ACTIVE
-                    enum:
-                      - RULE_MODE_UNSPECIFIED
-                      - ACTIVE
-                      - SHADOW
-                    type: string
-                    description: |-
-                        How this version is run: `ACTIVE` for the live version, `SHADOW` for a version that is only
-                         being observed, whose results must not count towards any verdict or official score. Always
-                         set; a rule with `RULE_MODE_UNSPECIFIED` is invalid and must be rejected.
-                    format: enum
                 ruleId:
                     readOnly: true
                     example: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
@@ -559,7 +544,6 @@ components:
                 description: Validates the file against its XSD.
                 owner: 2
                 version: 3
-                mode: ACTIVE
                 ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                 xsdRule:
                     message: File does not match its XSD.
