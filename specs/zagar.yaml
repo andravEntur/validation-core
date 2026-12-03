@@ -462,6 +462,7 @@ components:
                                 xsdPath: xsd/netex/NeTEx_publication.xsd
                             fileFilter: .*\.xml
                         updatedAt: '2026-01-01T00:00:00Z'
+                        status: ACTIVE
                 cursor: eyJpZCI6NjJ9
         ListValidationJobsResponse:
             type: object
@@ -627,6 +628,7 @@ components:
                             xsdPath: xsd/netex/NeTEx_publication.xsd
                         fileFilter: .*\.xml
                     updatedAt: '2026-01-01T00:00:00Z'
+                    status: ACTIVE
         SqlRule:
             required:
               - message
@@ -761,8 +763,8 @@ components:
                     example: 1
                     type: integer
                     description: |-
-                        The database id of this version of the validation rule: every version has its own. Use
-                         `rule_id` to identify the rule across its versions.
+                        The id of this version of the validation rule: every version has its own. Use `rule_id` to
+                         identify the rule across its versions.
                     format: int32
                 defaultSeverity:
                     example: ERROR
@@ -783,7 +785,9 @@ components:
                       - LOCAL
                       - GLOBAL
                     type: string
-                    description: The stage the validation rule runs in.
+                    description: |-
+                        The stage the validation rule runs in. It can only change while the rule's first version is a
+                         draft that has never been in SHADOW: from then on it is the same for every version.
                     format: enum
                 name:
                     example: netex-xsd
@@ -796,16 +800,19 @@ components:
                 owner:
                     example: 2
                     type: integer
-                    description: The database id of the owner of the validation rule.
+                    description: |-
+                        The id of the owner of the validation rule, set by its first version and the same for every
+                         version after it.
                     format: int32
                 version:
                     readOnly: true
                     example: 3
                     type: integer
                     description: |-
-                        The version of the validation rule this message carries, numbered from 1. The rule keeps its
-                         `rule_id` across versions; every change to its content is a new version. Unset (0) when the
-                         producer doesn't version its rules.
+                        The version of the validation rule this message carries: 1 for its first version, and one
+                         higher for each version after it. The rule keeps its `rule_id` across versions; every change to
+                         its content once a version has left DRAFT is a new version. Unset (0) when the producer doesn't
+                         version its rules.
                     format: int32
                 mode:
                     readOnly: true
@@ -847,6 +854,58 @@ components:
                         The timestamp the validation rule was last updated. Always populated by the server; a
                          value set by the client is ignored, not an error.
                     format: date-time
+                status:
+                    readOnly: true
+                    example: ACTIVE
+                    enum:
+                      - STATUS_UNSPECIFIED
+                      - DRAFT
+                      - SHADOW
+                      - IN_REVIEW
+                      - ACTIVE
+                      - DEPRECATED
+                    type: string
+                    description: Where this version is in its lifecycle.
+                    format: enum
+                createdById:
+                    readOnly: true
+                    type: string
+                    description: The id of who created this version.
+                createdByName:
+                    readOnly: true
+                    type: string
+                    description: The name of who created this version, as it was when
+                        they did.
+                createdAt:
+                    readOnly: true
+                    type: string
+                    description: When this version was created.
+                    format: date-time
+                submittedAt:
+                    readOnly: true
+                    type: string
+                    description: When this version was submitted for review, if it
+                        has been.
+                    format: date-time
+                approvedById:
+                    readOnly: true
+                    type: string
+                    description: The id of who approved this version, if anyone has.
+                approvedByName:
+                    readOnly: true
+                    type: string
+                    description: The name of who approved this version, as it was
+                        when they did, if anyone has.
+                shadowStartedAt:
+                    readOnly: true
+                    type: string
+                    description: When this version's shadow run started, if it has.
+                    format: date-time
+                activatedAt:
+                    readOnly: true
+                    type: string
+                    description: When this version last became ACTIVE, if it has.
+                    format: date-time
             description: A single validation rule, scoped to one or more Areas.
             example:
                 id: 1
@@ -865,6 +924,7 @@ components:
                         xsdPath: xsd/netex/NeTEx_publication.xsd
                     fileFilter: .*\.xml
                 updatedAt: '2026-01-01T00:00:00Z'
+                status: ACTIVE
         XPathRule:
             required:
               - message

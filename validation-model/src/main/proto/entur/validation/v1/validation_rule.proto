@@ -13,8 +13,8 @@ option java_package = "no.entur.validation.proto.v1";
 
 // A single validation rule, scoped to one or more Areas.
 message ValidationRule {
-  // The database id of this version of the validation rule: every version has its own. Use
-  // `rule_id` to identify the rule across its versions.
+  // The id of this version of the validation rule: every version has its own. Use `rule_id` to
+  // identify the rule across its versions.
   int32 id = 1 [
     (google.api.field_behavior) = IDENTIFIER,
     (gnostic.openapi.v3.property) = {
@@ -28,10 +28,10 @@ message ValidationRule {
       example: {yaml: "\"ERROR\""}
     }
   ];
-  // The stage the validation rule runs in.
+  // The stage the validation rule runs in. It can only change while the rule's first version is a
+  // draft that has never been in SHADOW: from then on it is the same for every version.
   ValidationStage stage = 3 [
     (google.api.field_behavior) = REQUIRED,
-    (google.api.field_behavior) = IMMUTABLE,
     (gnostic.openapi.v3.property) = {
       example: {yaml: "\"STRUCTURAL\""}
     }
@@ -50,17 +50,20 @@ message ValidationRule {
       example: {yaml: "\"Validates the file against its XSD.\""}
     }
   ];
-  // The database id of the owner of the validation rule.
+  // The id of the owner of the validation rule, set by its first version and the same for every
+  // version after it.
   int32 owner = 9 [
     (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE,
     (gnostic.openapi.v3.property) = {
       example: {yaml: "2"}
     }
   ];
 
-  // The version of the validation rule this message carries, numbered from 1. The rule keeps its
-  // `rule_id` across versions; every change to its content is a new version. Unset (0) when the
-  // producer doesn't version its rules.
+  // The version of the validation rule this message carries: 1 for its first version, and one
+  // higher for each version after it. The rule keeps its `rule_id` across versions; every change to
+  // its content once a version has left DRAFT is a new version. Unset (0) when the producer doesn't
+  // version its rules.
   int32 version = 10 [
     (google.api.field_behavior) = OUTPUT_ONLY,
     (gnostic.openapi.v3.property) = {
@@ -104,6 +107,47 @@ message ValidationRule {
       example: {yaml: "\"2026-01-01T00:00:00Z\""}
     }
   ];
+
+  // Where a version of a validation rule is in its lifecycle: DRAFT -> SHADOW -> IN_REVIEW ->
+  // ACTIVE -> DEPRECATED, with SHADOW and IN_REVIEW able to go back to DRAFT.
+  enum Status {
+    // Not set, e.g. by a producer that doesn't version its rules.
+    STATUS_UNSPECIFIED = 0;
+    // Being written. The only status in which the content can change.
+    DRAFT = 1;
+    // Content frozen, run next to the active version without counting towards any verdict.
+    SHADOW = 2;
+    // Submitted for review after its shadow run, awaiting (or holding) an approval.
+    IN_REVIEW = 3;
+    // The version that is run. A rule has at most one.
+    ACTIVE = 4;
+    // A former active version: replaced by a newer one, or deprecated on its own to retire the rule.
+    DEPRECATED = 5;
+  }
+
+  // Where this version is in its lifecycle.
+  Status status = 13 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (gnostic.openapi.v3.property) = {
+      example: {yaml: "\"ACTIVE\""}
+    }
+  ];
+  // The id of who created this version.
+  string created_by_id = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The name of who created this version, as it was when they did.
+  string created_by_name = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When this version was created.
+  google.protobuf.Timestamp created_at = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When this version was submitted for review, if it has been.
+  google.protobuf.Timestamp submitted_at = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The id of who approved this version, if anyone has.
+  string approved_by_id = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The name of who approved this version, as it was when they did, if anyone has.
+  string approved_by_name = 19 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When this version's shadow run started, if it has.
+  google.protobuf.Timestamp shadow_started_at = 20 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // When this version last became ACTIVE, if it has.
+  google.protobuf.Timestamp activated_at = 21 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A validation rule that checks a file against an XSD. Always stage STRUCTURAL.
