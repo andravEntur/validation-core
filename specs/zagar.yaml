@@ -852,7 +852,7 @@ components:
                     readOnly: true
                     example: ACTIVE
                     enum:
-                      - RULE_STATUS_UNSPECIFIED
+                      - VERSION_STATUS_UNSPECIFIED
                       - DRAFT
                       - SHADOW
                       - IN_REVIEW
@@ -936,7 +936,7 @@ components:
             properties:
                 transition:
                     enum:
-                      - RULE_TRANSITION_UNSPECIFIED
+                      - VERSION_TRANSITION_UNSPECIFIED
                       - CREATE
                       - START_SHADOW
                       - ABORT_SHADOW
@@ -952,19 +952,19 @@ components:
                     format: enum
                 fromStatus:
                     enum:
-                      - RULE_STATUS_UNSPECIFIED
+                      - VERSION_STATUS_UNSPECIFIED
                       - DRAFT
                       - SHADOW
                       - IN_REVIEW
                       - ACTIVE
                       - DEPRECATED
                     type: string
-                    description: The status the version had before. RULE_STATUS_UNSPECIFIED
+                    description: The status the version had before. VERSION_STATUS_UNSPECIFIED
                         for CREATE.
                     format: enum
                 toStatus:
                     enum:
-                      - RULE_STATUS_UNSPECIFIED
+                      - VERSION_STATUS_UNSPECIFIED
                       - DRAFT
                       - SHADOW
                       - IN_REVIEW

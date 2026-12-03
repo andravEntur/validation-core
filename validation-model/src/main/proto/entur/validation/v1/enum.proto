@@ -58,7 +58,7 @@ enum ValidationDataMode {
 }
 
 // Where a version of a validation rule is in its lifecycle. A rule has at most one ACTIVE
-// version. The transitions between them (see RuleTransition):
+// version. The transitions between them (see VersionTransition):
 //
 //            DRAFT <-------------------------------+
 //            |   ^                                 |
@@ -73,9 +73,9 @@ enum ValidationDataMode {
 //              | deprecate, or replace (another version activated)
 //              v
 //          DEPRECATED
-enum RuleStatus {
+enum VersionStatus {
   // Unspecified status. Never set by kittum.
-  RULE_STATUS_UNSPECIFIED = 0;
+  VERSION_STATUS_UNSPECIFIED = 0;
   // Being written. The only status in which the content can change.
   DRAFT = 1;
   // Content frozen, run next to the active version without counting towards any verdict.
@@ -88,11 +88,11 @@ enum RuleStatus {
   DEPRECATED = 5;
 }
 
-// Something done to a version of a validation rule, as recorded in its audit log. See RuleStatus
+// Something done to a version of a validation rule, as recorded in its audit log. See VersionStatus
 // for the transitions between statuses.
-enum RuleTransition {
+enum VersionTransition {
   // Unspecified transition. Never set by kittum.
-  RULE_TRANSITION_UNSPECIFIED = 0;
+  VERSION_TRANSITION_UNSPECIFIED = 0;
   // Created the version, as a DRAFT.
   CREATE = 1;
   // DRAFT to SHADOW.

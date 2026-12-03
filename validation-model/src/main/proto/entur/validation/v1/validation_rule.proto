@@ -101,7 +101,7 @@ message ValidationRule {
   ];
 
   // Where this version is in its lifecycle.
-  RuleStatus status = 13 [
+  VersionStatus status = 13 [
     (google.api.field_behavior) = OUTPUT_ONLY,
     (gnostic.openapi.v3.property) = {
       example: {yaml: "\"ACTIVE\""}
@@ -120,12 +120,12 @@ message ValidationRule {
   // review or approved it.
   message AuditEntry {
     // What was done.
-    RuleTransition transition = 1;
-    // The status the version had before. RULE_STATUS_UNSPECIFIED for CREATE.
-    RuleStatus from_status = 2;
+    VersionTransition transition = 1;
+    // The status the version had before. VERSION_STATUS_UNSPECIFIED for CREATE.
+    VersionStatus from_status = 2;
     // The status the version had after. The same as `from_status` for APPROVE, which leaves a
     // version IN_REVIEW.
-    RuleStatus to_status = 3;
+    VersionStatus to_status = 3;
     // The time of the transition.
     google.protobuf.Timestamp transition_time = 4;
     // The id of who made the transition. For REPLACE, whoever activated the version that
