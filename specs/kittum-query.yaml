@@ -405,8 +405,24 @@ components:
                     example: 1
                     type: integer
                     description: |-
-                        The id of this version of the validation rule: every version has its own. Use `rule_id` to
-                         identify the rule across its versions.
+                        The database id of this version of the validation rule: every version has its own. Use
+                         `rule_id` to identify the rule across its versions.
+                    format: int32
+                ruleId:
+                    readOnly: true
+                    example: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                    type: string
+                    description: |-
+                        The id of the validation rule, an opaque string shared by all its versions:
+                         `(rule_id, version)` identifies one version.
+                version:
+                    readOnly: true
+                    example: 3
+                    type: integer
+                    description: |-
+                        The version of the validation rule this message carries: 1 for its first version, and one
+                         higher for each version after it. Every change to the rule's content once a version has left
+                         DRAFT is a new version.
                     format: int32
                 defaultSeverity:
                     example: ERROR
@@ -446,23 +462,6 @@ components:
                         The id of the owner of the validation rule, set by its first version and the same for every
                          version after it.
                     format: int32
-                version:
-                    readOnly: true
-                    example: 3
-                    type: integer
-                    description: |-
-                        The version of the validation rule this message carries: 1 for its first version, and one
-                         higher for each version after it. The rule keeps its `rule_id` across versions; every change to
-                         its content once a version has left DRAFT is a new version. Unset (0) when the producer doesn't
-                         version its rules.
-                    format: int32
-                ruleId:
-                    readOnly: true
-                    example: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
-                    type: string
-                    description: |-
-                        The id of the validation rule, an opaque string shared by all its versions:
-                         `(rule_id, version)` identifies one version. Empty when the producer doesn't set it.
                 xsdRule:
                     allOf:
                       - $ref: '#/components/schemas/XsdRule'
@@ -487,7 +486,7 @@ components:
                     readOnly: true
                     example: ACTIVE
                     enum:
-                      - STATUS_UNSPECIFIED
+                      - RULE_STATUS_UNSPECIFIED
                       - DRAFT
                       - SHADOW
                       - IN_REVIEW
@@ -496,55 +495,39 @@ components:
                     type: string
                     description: Where this version is in its lifecycle.
                     format: enum
-                createdById:
+                auditLog:
                     readOnly: true
-                    type: string
-                    description: The id of who created this version.
-                createdByName:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ValidationRule_AuditEntry'
+                    description: Every transition of this version, oldest first, starting
+                        with its CREATE.
+                approvalLog:
                     readOnly: true
-                    type: string
-                    description: The name of who created this version, as it was when
-                        they did.
-                createdAt:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ValidationRule_ApprovalEntry'
+                    description: |-
+                        The approvals of this version in its current review, oldest first. Empty when it has not been
+                         reviewed, and emptied again when it goes back to DRAFT.
+                activation:
                     readOnly: true
-                    type: string
-                    description: When this version was created.
-                    format: date-time
-                submittedAt:
-                    readOnly: true
-                    type: string
-                    description: When this version was submitted for review, if it
-                        has been.
-                    format: date-time
-                approvedById:
-                    readOnly: true
-                    type: string
-                    description: The id of who approved this version, if anyone has.
-                approvedByName:
-                    readOnly: true
-                    type: string
-                    description: The name of who approved this version, as it was
-                        when they did, if anyone has.
-                shadowStartedAt:
-                    readOnly: true
-                    type: string
-                    description: When this version's shadow run started, if it has.
-                    format: date-time
-                activatedAt:
-                    readOnly: true
-                    type: string
-                    description: When this version last became ACTIVE, if it has.
-                    format: date-time
-            description: A single validation rule, scoped to one or more Areas.
+                    allOf:
+                      - $ref: '#/components/schemas/ValidationRule_ActivationEntry'
+                    description: |-
+                        Who made this version ACTIVE, from SHADOW or from an approved IN_REVIEW, and when. Unset if it
+                         has never been ACTIVE.
+            description: A single version of a validation rule, scoped to one or more
+                Areas.
             example:
                 id: 1
+                ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                version: 3
                 defaultSeverity: ERROR
                 stage: STRUCTURAL
                 name: netex-xsd
                 description: Validates the file against its XSD.
                 owner: 2
-                version: 3
-                ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
                 xsdRule:
                     message: File does not match its XSD.
                     schemas:
@@ -553,6 +536,95 @@ components:
                     fileFilter: .*\.xml
                 updatedAt: '2026-01-01T00:00:00Z'
                 status: ACTIVE
+        ValidationRule_ActivationEntry:
+            type: object
+            properties:
+                activationTime:
+                    type: string
+                    description: The time of the activation.
+                    format: date-time
+                userId:
+                    type: string
+                    description: The id of who activated it.
+                userName:
+                    type: string
+                    description: The name of who activated it, as it was when they
+                        did.
+            description: The activation of a version.
+        ValidationRule_ApprovalEntry:
+            type: object
+            properties:
+                approvalTime:
+                    type: string
+                    description: The time of the approval.
+                    format: date-time
+                userId:
+                    type: string
+                    description: The id of the approver.
+                userName:
+                    type: string
+                    description: The name of the approver, as it was when they approved.
+            description: An entry in the approval log.
+        ValidationRule_AuditEntry:
+            type: object
+            properties:
+                transition:
+                    enum:
+                      - RULE_TRANSITION_UNSPECIFIED
+                      - CREATE
+                      - START_SHADOW
+                      - ABORT_SHADOW
+                      - SUBMIT
+                      - ABORT_REVIEW
+                      - REQUEST_CHANGES
+                      - APPROVE
+                      - ACTIVATE
+                      - DEPRECATE
+                      - REPLACE
+                    type: string
+                    description: What was done.
+                    format: enum
+                fromStatus:
+                    enum:
+                      - RULE_STATUS_UNSPECIFIED
+                      - DRAFT
+                      - SHADOW
+                      - IN_REVIEW
+                      - ACTIVE
+                      - DEPRECATED
+                    type: string
+                    description: The status the version had before. RULE_STATUS_UNSPECIFIED
+                        for CREATE.
+                    format: enum
+                toStatus:
+                    enum:
+                      - RULE_STATUS_UNSPECIFIED
+                      - DRAFT
+                      - SHADOW
+                      - IN_REVIEW
+                      - ACTIVE
+                      - DEPRECATED
+                    type: string
+                    description: |-
+                        The status the version had after. The same as `from_status` for APPROVE, which leaves a
+                         version IN_REVIEW.
+                    format: enum
+                transitionTime:
+                    type: string
+                    description: The time of the transition.
+                    format: date-time
+                userId:
+                    type: string
+                    description: |-
+                        The id of who made the transition. For REPLACE, whoever activated the version that
+                         replaced this one.
+                userName:
+                    type: string
+                    description: The name of who made the transition, as it was when
+                        they did.
+            description: |-
+                An entry in the audit log: one transition of the version, e.g. who created it, sent it to
+                 review or approved it.
         XPathRule:
             required:
               - message
