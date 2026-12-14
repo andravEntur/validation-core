@@ -3,6 +3,8 @@ syntax = "proto3";
 package entur.validation.v1;
 
 import "entur/validation/v1/enum.proto";
+import "entur/validation/v1/specific_area.proto";
+import "entur/validation/v1/specific_rule.proto";
 import "entur/validation/v1/validation_rule.proto";
 import "google/protobuf/timestamp.proto";
 
@@ -32,16 +34,17 @@ message ValidationProgress {
   // score.
   repeated RuleResult shadow_results = 7;
 
+  // The external id of the delivery's (ValidationData) external_id.
+  string validation_data_external_id = 8;
+
   // The delivery's `specific_rules`, when it ran only those (plus the rules of `specific_areas`, if
   // specified) instead of the payload type's rules for this stage. Empty for a full run.
-  repeated int32 specific_rules = 8;
+  repeated SpecificRule specific_rules = 9;
 
-  // The delivery's `specific_areas`, when it ran only the rules of those areas instead of every area's. Empty
-  // when no areas were specified.
-  repeated int32 specific_areas = 9;
-
-  // The external id of the delivery's (ValidationData) external_id.
-  string validation_data_external_id = 10;
+  // The delivery's `specific_areas`, copied unchanged: the areas the validation was requested for, each with the rule
+  // versions it included when the request was made. Together with `specific_rules`, they are the rules this stage ran.
+  // Empty means the rules of every area ran, unless `specific_rules` was specified.
+  repeated SpecificArea specific_areas = 10;
 
   // A progress bar for this validation stage. When completed + skipped = total, this stage is complete.
   // (The progress only reflects the number of rules completed or skipped, not the time it takes to run them.)

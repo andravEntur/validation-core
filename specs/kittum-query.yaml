@@ -148,6 +148,36 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/ProblemDetail'
+    /validation/v1/query/rules/batch-get:
+        post:
+            tags:
+              - ValidationQueryService
+            summary: Get several validation rules by their rule ids and versions.
+            description: |-
+                Get several validation rules by their rule ids and versions in one request: what a validator reads to run the rules a delivery
+                 names (`specific_rules`, the rules of `specific_areas`) instead of one request per rule. A rule that doesn't
+                 exist is left out of the response, so a caller can tell which are unknown. Every version can be read, a
+                 draft included, like GetValidationRule.
+            operationId: ValidationQueryService_BatchGetValidationRules
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/BatchGetValidationRulesRequest'
+                required: true
+            responses:
+                '200':
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BatchGetValidationRulesResponse'
+                '400':
+                    description: No rule is given.
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ProblemDetail'
     /validation/v1/query/rules/{id}:
         get:
             tags:
@@ -200,6 +230,56 @@ components:
                     type: string
                     description: The area's name, as it is when the request is answered.
             description: An area a validation rule is scoped to.
+        BatchGetValidationRulesRequest:
+            required:
+              - rules
+            type: object
+            properties:
+                rules:
+                    example:
+                      - ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                        version: 3
+                    minItems: 1
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SpecificRule'
+                    description: The validation rule versions to look up, each by
+                        its rule id and version.
+            description: Request for BatchGetValidationRules.
+            example:
+                rules:
+                  - ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                    version: 3
+        BatchGetValidationRulesResponse:
+            type: object
+            properties:
+                validationRules:
+                    example:
+                      - id: 1
+                        defaultSeverity: ERROR
+                        stage: STRUCTURAL
+                        name: netex-xsd
+                        description: Validates the file against its XSD.
+                        owner: 2
+                        ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                        version: 3
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ValidationRule'
+                    description: The requested validation rule versions that exist,
+                        in no particular order. A rule version that doesn't exist
+                        is left out.
+            description: Response for BatchGetValidationRules.
+            example:
+                validationRules:
+                  - id: 1
+                    defaultSeverity: ERROR
+                    stage: STRUCTURAL
+                    name: netex-xsd
+                    description: Validates the file against its XSD.
+                    owner: 2
+                    ruleId: 0193a4c2-5b1e-7c3d-9a8f-2b6e4d1c7e1f
+                    version: 3
         FieldViolation:
             description: One request field that failed validation.
             required:
@@ -355,6 +435,19 @@ components:
                         The areas the rule is scoped to, directly or through a rule set. Empty when the rule is in no
                          area.
             description: The areas one validation rule is scoped to.
+        SpecificRule:
+            type: object
+            properties:
+                ruleId:
+                    type: string
+                    description: The id of the rule, shared by all its versions.
+                version:
+                    type: integer
+                    description: 'The version of the rule: 1 for its first version,
+                        one higher for each after it.'
+                    format: int32
+            description: One version of a validation rule, named by the rule and its
+                version.
         SqlRule:
             required:
               - message
