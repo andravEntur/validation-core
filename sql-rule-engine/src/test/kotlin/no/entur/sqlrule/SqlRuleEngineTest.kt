@@ -584,6 +584,36 @@ class SqlRuleEngineTest {
     }
 
     @Test
+    fun `a semicolon in a comment cuts nothing off`() {
+        val outcome = run("SELECT 1 -- ; /*\nUNION ALL SELECT 2 -- */", Cardinality.EXACTLY_ONE)
+
+        assertEquals(SqlRuleOutcome.Ran(1, emptyList(), "expected exactly one row, got 2"), outcome)
+    }
+
+    @Test
+    fun `an override may read another context, whichever is listed first`() {
+        val overrides = mapOf("entities" to "SELECT b.* FROM base_entities b JOIN produktdata.entities p ON p.id = b.id")
+        listOf("rutedata", "produktdata").let { listOf(it, it.reversed()) }.forEach { order ->
+            val outcome =
+                engine.withDatalake("rutedata", order.associateWith { snapshot }, null, overrides = overrides) {
+                    it.run(rule("SELECT full_id FROM entities"))
+                }
+            assertEquals(3, (outcome as SqlRuleOutcome.Ran).violations)
+        }
+    }
+
+    @Test
+    fun `finds contexts DuckDB doesn't show, in a PIVOT and in query_table`() {
+        fun contexts(sql: String) = engine.contextsOf(listOf(rule(sql)), setOf("rutedata", "produktdata"))
+
+        assertEquals(setOf("produktdata"), contexts("PIVOT produktdata.entities ON codespace USING count(*)"))
+        assertEquals(setOf("produktdata"), contexts("SELECT * FROM query_table('PRODUKTDATA.entities')"))
+        assertEquals(setOf("produktdata"), contexts("SELECT * FROM query('SELECT * FROM \"produktdata\".entities')"))
+        assertEquals(emptySet<String>(), contexts("PIVOT entities ON codespace USING count(*) -- not produktdata.entities"))
+        assertEquals(emptySet<String>(), contexts("SELECT 'produktdata.entities'"))
+    }
+
+    @Test
     fun `a rule that doesn't parse says where`() {
         val reason = (run("SELECT 1)") as SqlRuleOutcome.NotRun).reason.orEmpty()
 

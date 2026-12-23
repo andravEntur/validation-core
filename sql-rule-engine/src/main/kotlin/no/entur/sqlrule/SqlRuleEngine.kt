@@ -38,8 +38,11 @@ class SqlRuleEngine(
         contexts: Set<String>,
     ): List<Set<String>> = openConnection().use { connection -> rules.map { connection.contextsOf(it, contexts) } }
 
-    /** Every schema [sql] reads a table from, as written, known context or not; none when it doesn't parse. */
-    fun schemasIn(sql: String): Set<String> = openConnection().use { it.schemasIn(sql) }
+    /**
+     * Every schema [sql] reads a table from, as written, known context or not; none when it doesn't parse.
+     * Unlike [contextsOf], it misses those of a PIVOT, `query_table` and `query`.
+     */
+    fun schemasIn(sql: String): Set<String> = openConnection().use { it.parse(sql).schemas() }
 
     /**
      * Runs [block] against [snapshots]: each context's tables are views in a schema named after it
@@ -83,7 +86,8 @@ class SqlRuleEngine(
                 statement.execute("SET allowed_paths = ${files.joinToString(", ", "[", "]") { sqlString(it) }}")
                 statement.execute("SET enable_external_access = false")
                 statement.execute("SET lock_configuration = true")
-                for ((name, snapshot) in available) {
+                // The own context last: its overrides may read the others.
+                for ((name, snapshot) in available.entries.sortedBy { it.key == context }) {
                     val isOwn = name == context
                     statement.mount(
                         name,
@@ -258,19 +262,10 @@ class SqlRuleEngine(
      *   early, and let the statements after it run.
      */
     private fun Connection.asSubquery(sql: String): String {
-        val select = withoutTerminator(sql.trim())
+        val select = SqlText(sql.trim()).statement
         parserError(select)?.let { throw SQLException("Parser Error: $it") }
         // On lines of its own, or a trailing `--` comment would swallow the closing bracket.
         return "SELECT * FROM (\n$select\n)"
-    }
-
-    /** [sql] without the `;` that ends it and any comments after that. A `;` in a string or a comment stays. */
-    private fun Connection.withoutTerminator(sql: String): String {
-        val end =
-            sql.indices.firstOrNull {
-                sql[it] == ';' && ONLY_COMMENTS.matches(sql.substring(it)) && parserError(sql.substring(0, it)) == null
-            }
-        return if (end == null) sql else sql.substring(0, end)
     }
 
     /** Why [sql] doesn't parse, or null when it does, SELECT or not. */
@@ -416,18 +411,29 @@ class SqlRuleEngine(
         return DriverManager.getConnection("jdbc:duckdb:", properties)
     }
 
-    /** DuckDB identifiers are case-insensitive, so `RUTEDATA.entities` reads `rutedata` too. */
+    /**
+     * The [contexts] [rule] reads. DuckDB can't show the tables of a PIVOT, nor those `query_table` or
+     * `query` name in a string, so for a rule with those, any context it qualifies a name with counts.
+     */
     private fun Connection.contextsOf(
         rule: SqlRule,
         contexts: Set<String>,
     ): Set<String> {
-        val byLowerCase = contexts.associateBy { it.lowercase() }
-        return schemasIn(rule.sqlExpression).mapNotNull { byLowerCase[it.lowercase()] }.toSet()
+        val parsed = parse(rule.sqlExpression)
+        // DuckDB identifiers are case-insensitive, so `RUTEDATA.entities` reads `rutedata` too.
+        val schemas = parsed.schemas().map { it.lowercase() }.toSet()
+        val read = contexts.filter { it.lowercase() in schemas }.toSet()
+        val hidesTables =
+            parsed.get("error_type")?.asString() == "not implemented" ||
+                parsed.findValues("function_name").any { it.asString().lowercase() in TABLES_FROM_STRINGS }
+        if (!hidesTables) return read
+        val code = SqlText(rule.sqlExpression).withoutComments
+        return read + contexts.filter { Regex("""(?<![\w$])${Regex.escape(it)}"?\s*\.""", RegexOption.IGNORE_CASE).containsMatchIn(code) }
     }
 
     /** Unqualified table names, CTEs among them, have no schema and so name no context. */
-    private fun Connection.schemasIn(sql: String): Set<String> =
-        parse(sql)
+    private fun JsonNode.schemas(): Set<String> =
+        this
             .findParents("schema_name")
             .filter { it.get("type")?.asString() == "BASE_TABLE" }
             .mapNotNull { it.get("schema_name")?.asString()?.takeIf(String::isNotEmpty) }
@@ -471,6 +477,9 @@ class SqlRuleEngine(
         /** Bounds the locations of one finding, for a rule with thousands of violations. */
         const val MAX_LOCATIONS = 100
 
+        /** Table functions that take the tables, or SQL, to read as a string. */
+        private val TABLES_FROM_STRINGS = setOf("query_table", "query")
+
         private const val ENTITIES = "entities"
         private const val FILE_NAME = "file_name"
         private const val FILE_LINE = "file_line"
@@ -478,9 +487,6 @@ class SqlRuleEngine(
 
         /** Keeps one runaway rule from hanging the whole batch. */
         private const val QUERY_TIMEOUT_SECONDS = 30
-
-        /** The `;` that ends a statement, and what may follow it. */
-        private val ONLY_COMMENTS = Regex("""(?:[\s;]++|--[^\n]*+|/\*(?s:.*?)\*/)*+""")
 
         private val logger = LoggerFactory.getLogger(SqlRuleEngine::class.java)
 
