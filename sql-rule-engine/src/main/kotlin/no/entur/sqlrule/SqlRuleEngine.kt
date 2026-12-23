@@ -57,8 +57,8 @@ class SqlRuleEngine(
      *
      * @throws UnreadableDatalakeSnapshotException when a snapshot's Parquet files don't parse.
      * @throws IllegalArgumentException when [context] has no snapshot, [scopeToCodespace] is set without a
-     *   [codespace], or an override names an unknown table or is not a single SELECT.
-     * @throws SQLException when DuckDB can't read a file, or rejects an override.
+     *   [codespace], or an override names an unknown table.
+     * @throws SQLException when DuckDB can't read a file, or rejects an override, which must be a single SELECT.
      */
     fun <T> withDatalake(
         context: String,
@@ -74,9 +74,7 @@ class SqlRuleEngine(
         val unknown = overrides.keys - own.tables.keys
         require(unknown.isEmpty()) { "unknown table(s) $unknown; the tables are ${own.tables.keys.sorted()}" }
         return openConnection().use { connection ->
-            overrides.forEach { (table, sql) ->
-                require(connection.isSingleSelect(sql)) { "the override of $table is not a single SELECT" }
-            }
+            val replacements = overrides.mapValues { (_, sql) -> connection.asSubquery(sql) }
             connection.createStatement().use { statement ->
                 statement.execute("SET VARIABLE delivery_codespace = ${codespace?.let(::sqlString) ?: "NULL"}")
                 // Rule SQL comes from kittum and runs in this process, next to its secrets. Locked down
@@ -91,7 +89,7 @@ class SqlRuleEngine(
                         name,
                         snapshot,
                         scopedTo = codespace.takeIf { scopeToCodespace && isOwn },
-                        overrides = if (isOwn) overrides else emptyMap(),
+                        overrides = if (isOwn) replacements else emptyMap(),
                     )
                 }
                 for (table in own.tables.keys) {
@@ -125,7 +123,7 @@ class SqlRuleEngine(
             throw UnreadableDatalakeSnapshotException(context, e)
         }
         for ((table, sql) in overrides) {
-            execute("CREATE VIEW ${identifier(context)}.${identifier(table)} AS ${asSubquery(sql)}")
+            execute("CREATE VIEW ${identifier(context)}.${identifier(table)} AS $sql")
         }
     }
 
@@ -173,24 +171,16 @@ class SqlRuleEngine(
         }
 
         /**
-         * Runs [sql], a single SELECT, as [run] runs a rule's, and returns what [read] makes of its result.
+         * Runs [sql], a single SELECT, as [run] runs a rule's, and returns what [read] makes of its result:
+         * at most [limit] rows when it is given.
          *
-         * @throws IllegalArgumentException when [sql] is more than one statement, or one DuckDB can't check,
-         *   such as a PIVOT.
          * @throws SQLException when DuckDB rejects [sql], or it times out.
          */
         fun <T> query(
             sql: String,
+            limit: Int? = null,
             read: (ResultSet) -> T,
-        ): T {
-            // Wrapped, since a bracket that closes the subquery early only shows there. SQL that doesn't
-            // parse is left for DuckDB to reject, with where the error is.
-            val parsed = connection.parse(asSubquery(sql))
-            require(parsed.get("error_type")?.asString() == "parser" || parsed.get("statements")?.size() == 1) {
-                "the query is not a single SELECT"
-            }
-            return connection.select(sql, read)
-        }
+        ): T = connection.select(sql, limit, read)
     }
 
     /**
@@ -251,15 +241,50 @@ class SqlRuleEngine(
 
     private fun <T> Connection.select(
         sql: String,
+        limit: Int? = null,
         read: (ResultSet) -> T,
-    ): T =
-        createStatement().use { statement ->
+    ): T {
+        val query = asSubquery(sql) + limit?.let { " LIMIT $it" }.orEmpty()
+        return createStatement().use { statement ->
             statement.queryTimeout = QUERY_TIMEOUT_SECONDS
-            statement.executeQuery(asSubquery(sql)).use(read)
+            statement.executeQuery(query).use(read)
         }
+    }
 
-    /** On lines of its own, or a trailing `--` comment would swallow the closing bracket. */
-    private fun asSubquery(sql: String): String = "SELECT * FROM (\n${sql.trim().trimEnd(';')}\n)"
+    /**
+     * [sql] as a subquery, so anything but a single SELECT is a syntax error.
+     *
+     * @throws SQLException when [sql] doesn't parse on its own: a bracket too many would close the subquery
+     *   early, and let the statements after it run.
+     */
+    private fun Connection.asSubquery(sql: String): String {
+        val select = withoutTerminator(sql.trim())
+        parserError(select)?.let { throw SQLException("Parser Error: $it") }
+        // On lines of its own, or a trailing `--` comment would swallow the closing bracket.
+        return "SELECT * FROM (\n$select\n)"
+    }
+
+    /** [sql] without the `;` that ends it and any comments after that. A `;` in a string or a comment stays. */
+    private fun Connection.withoutTerminator(sql: String): String {
+        val end =
+            sql.indices.firstOrNull {
+                sql[it] == ';' && ONLY_COMMENTS.matches(sql.substring(it)) && parserError(sql.substring(0, it)) == null
+            }
+        return if (end == null) sql else sql.substring(0, end)
+    }
+
+    /** Why [sql] doesn't parse, or null when it does, SELECT or not. */
+    private fun Connection.parserError(sql: String): String? {
+        val parsed = parse(sql)
+        if (parsed.get("error_type")?.asString() != "parser") return null
+        val position =
+            parsed
+                .get("position")
+                ?.asString()
+                ?.let { " (at character $it)" }
+                .orEmpty()
+        return parsed.get("error_message")?.asString().orEmpty() + position
+    }
 
     private fun ResultSet.columnNamed(name: String): Int? =
         (1..metaData.columnCount).firstOrNull { metaData.getColumnLabel(it).equals(name, ignoreCase = true) }
@@ -408,9 +433,6 @@ class SqlRuleEngine(
             .mapNotNull { it.get("schema_name")?.asString()?.takeIf(String::isNotEmpty) }
             .toSet()
 
-    /** False too for SQL that doesn't parse: DuckDB only serializes SELECTs. */
-    private fun Connection.isSingleSelect(sql: String): Boolean = parse(sql).get("statements")?.size() == 1
-
     private fun Connection.parse(sql: String): JsonNode =
         prepareStatement("SELECT json_serialize_sql(?)").use { statement ->
             statement.setString(1, sql)
@@ -456,6 +478,9 @@ class SqlRuleEngine(
 
         /** Keeps one runaway rule from hanging the whole batch. */
         private const val QUERY_TIMEOUT_SECONDS = 30
+
+        /** The `;` that ends a statement, and what may follow it. */
+        private val ONLY_COMMENTS = Regex("""(?:[\s;]++|--[^\n]*+|/\*(?s:.*?)\*/)*+""")
 
         private val logger = LoggerFactory.getLogger(SqlRuleEngine::class.java)
 

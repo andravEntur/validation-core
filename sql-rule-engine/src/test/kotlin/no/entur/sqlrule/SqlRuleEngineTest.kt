@@ -371,12 +371,14 @@ class SqlRuleEngineTest {
                 listOf(
                     "CREATE OR REPLACE VIEW entities AS SELECT * FROM rutedata.entities WHERE false",
                     "SELECT 1; DROP VIEW entities",
+                    "SELECT 1); DROP VIEW main.entities; SELECT * FROM (SELECT 1",
+                    "SELECT 1); SELECT * FROM (SELECT 1",
                     "SET enable_external_access = true",
                     "SELECT full_id FROM entities",
                 ).map { datalake.run(rule(it)) }
             }
 
-        assertTrue(outcomes.take(3).all { it is SqlRuleOutcome.NotRun }, outcomes.toString())
+        assertTrue(outcomes.dropLast(1).all { it is SqlRuleOutcome.NotRun }, outcomes.toString())
         assertEquals(3, (outcomes.last() as SqlRuleOutcome.Ran).violations)
     }
 
@@ -456,9 +458,9 @@ class SqlRuleEngineTest {
         ) = engine.withDatalake("rutedata", mapOf("rutedata" to snapshot), null, overrides = mapOf(table to sql)) {}
 
         assertThrows<IllegalArgumentException> { override("nowhere", "SELECT 1") }
-        assertThrows<IllegalArgumentException> { override("refs", "SELECT * FROM base_refs; DROP VIEW base_refs") }
-        assertThrows<IllegalArgumentException> { override("refs", "SELECT 1); DROP VIEW base_refs; SELECT * FROM (SELECT 1") }
-        assertThrows<IllegalArgumentException> { override("refs", "DROP VIEW base_refs") }
+        assertThrows<SQLException> { override("refs", "SELECT * FROM base_refs; DROP VIEW base_refs") }
+        assertThrows<SQLException> { override("refs", "SELECT 1); DROP VIEW base_refs; SELECT * FROM (SELECT 1") }
+        assertThrows<SQLException> { override("refs", "DROP VIEW base_refs") }
     }
 
     @Test
@@ -548,9 +550,10 @@ class SqlRuleEngineTest {
             listOf(
                 "SELECT 1); DROP VIEW main.entities; SELECT * FROM (SELECT 1",
                 "SELECT 1); SELECT * FROM (SELECT 1",
-            ).forEach { sql -> assertThrows<IllegalArgumentException> { datalake.query(sql) { } } }
+            ).forEach { sql -> assertThrows<SQLException> { datalake.query(sql) { } } }
             assertThrows<SQLException> { datalake.query("SELEC broken") { } }
             assertTrue(datalake.query("DESCRIBE entities") { it.next() })
+            assertTrue(datalake.query("PIVOT entities ON codespace USING count(*)") { it.next() })
         }
     }
 
@@ -565,6 +568,38 @@ class SqlRuleEngineTest {
                 }
             }
         assertTrue(thrown === failure)
+    }
+
+    @Test
+    fun `only the semicolon that ends the statement is dropped, with the comments after it`() {
+        fun examples(sql: String) = (run(sql) as SqlRuleOutcome.Ran).examples
+
+        assertEquals(listOf("1"), examples("SELECT 1; -- done"))
+        assertEquals(listOf("1"), examples("SELECT 1; -- done; really"))
+        assertEquals(listOf("1"), examples("SELECT 1; /* done;\n */ ;\n-- really"))
+        assertEquals(listOf("1"), examples("SELECT 1 -- one; two"))
+        assertEquals(listOf("; -- x"), examples("SELECT '; -- x'"))
+        assertTrue(run("SELECT 1; -- done\nDROP VIEW main.entities") is SqlRuleOutcome.NotRun)
+        assertTrue(run("SELECT 1; -- /*\nDROP VIEW main.entities */") is SqlRuleOutcome.NotRun)
+    }
+
+    @Test
+    fun `a rule that doesn't parse says where`() {
+        val reason = (run("SELECT 1)") as SqlRuleOutcome.NotRun).reason.orEmpty()
+
+        assertTrue("syntax error" in reason && "character" in reason, reason)
+    }
+
+    @Test
+    fun `query returns at most its limit`() {
+        engine.withDatalake("rutedata", mapOf("rutedata" to snapshot), null) { datalake ->
+            val rows =
+                datalake.query(
+                    "SELECT i FROM range(9) t(i); -- all",
+                    limit = 2,
+                ) { rs -> generateSequence { rs.next().takeIf { it } }.count() }
+            assertEquals(2, rows)
+        }
     }
 
     @Test
