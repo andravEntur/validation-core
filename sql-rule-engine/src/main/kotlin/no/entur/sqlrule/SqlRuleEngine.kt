@@ -5,6 +5,7 @@ import no.entur.validation.proto.v1.SqlRule
 import org.slf4j.LoggerFactory
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
+import java.nio.file.Files
 import java.nio.file.Paths
 import java.sql.Connection
 import java.sql.DriverManager
@@ -77,6 +78,13 @@ class SqlRuleEngine(
                 require(connection.isSingleSelect(sql)) { "the override of $table is not a single SELECT" }
             }
             connection.createStatement().use { statement ->
+                statement.execute("SET VARIABLE delivery_codespace = ${codespace?.let(::sqlString) ?: "NULL"}")
+                // Rule SQL comes from kittum and runs in this process, next to its secrets. Locked down
+                // before anything is mounted: creating an override's view already reads the files it names.
+                val files = available.values.flatMap { it.files() }
+                statement.execute("SET allowed_paths = ${files.joinToString(", ", "[", "]") { sqlString(it) }}")
+                statement.execute("SET enable_external_access = false")
+                statement.execute("SET lock_configuration = true")
                 for ((name, snapshot) in available) {
                     val isOwn = name == context
                     statement.mount(
@@ -89,16 +97,6 @@ class SqlRuleEngine(
                 for (table in own.tables.keys) {
                     statement.execute("CREATE VIEW ${identifier(table)} AS SELECT * FROM ${identifier(context)}.${identifier(table)}")
                 }
-                statement.execute("SET VARIABLE delivery_codespace = ${codespace?.let(::sqlString) ?: "NULL"}")
-                // Rule SQL comes from kittum and runs in this process, next to its secrets.
-                val directories =
-                    available.values
-                        .flatMap { it.tables.values.flatten() }
-                        .map { Paths.get(it).parent.toString() }
-                        .distinct()
-                statement.execute("SET allowed_directories = ${directories.joinToString(", ", "[", "]") { sqlString(it) }}")
-                statement.execute("SET enable_external_access = false")
-                statement.execute("SET lock_configuration = true")
             }
             block(Datalake(connection, context, snapshots))
         }
@@ -123,7 +121,7 @@ class SqlRuleEngine(
                 execute("CREATE VIEW $view AS SELECT * FROM read_parquet($fileList, hive_partitioning = false)$narrowing")
             }
         } catch (e: SQLException) {
-            if (e.isIoError()) throw e
+            if (e.isFileFault(snapshot.files())) throw e
             throw UnreadableDatalakeSnapshotException(context, e)
         }
         for ((table, sql) in overrides) {
@@ -157,7 +155,8 @@ class SqlRuleEngine(
          * Runs [rule] and returns its outcome. [onRow] gets the first column of every row the rule returns,
          * whatever its cardinality, for a caller that needs more than the outcome's examples.
          *
-         * @throws SQLException when DuckDB can't read or write a file, which is not the rule's fault.
+         * @throws SQLException when DuckDB can't read or write a file, which is not the rule's fault. Whatever
+         *   [onRow] throws is thrown on too.
          */
         fun run(
             rule: SqlRule,
@@ -170,18 +169,28 @@ class SqlRuleEngine(
                     "the datalake has no complete snapshot for ${missing.joinToString(", ")}",
                 )
             }
-            return connection.runRule(rule, contexts + context, onRow)
+            return connection.runRule(rule, contexts + context, snapshots.values.filterNotNull().flatMap { it.files() }, onRow)
         }
 
         /**
          * Runs [sql], a single SELECT, as [run] runs a rule's, and returns what [read] makes of its result.
          *
+         * @throws IllegalArgumentException when [sql] is more than one statement, or one DuckDB can't check,
+         *   such as a PIVOT.
          * @throws SQLException when DuckDB rejects [sql], or it times out.
          */
         fun <T> query(
             sql: String,
             read: (ResultSet) -> T,
-        ): T = connection.select(sql, read)
+        ): T {
+            // Wrapped, since a bracket that closes the subquery early only shows there. SQL that doesn't
+            // parse is left for DuckDB to reject, with where the error is.
+            val parsed = connection.parse(asSubquery(sql))
+            require(parsed.get("error_type")?.asString() == "parser" || parsed.get("statements")?.size() == 1) {
+                "the query is not a single SELECT"
+            }
+            return connection.select(sql, read)
+        }
     }
 
     /**
@@ -196,9 +205,11 @@ class SqlRuleEngine(
     private fun Connection.runRule(
         rule: SqlRule,
         contexts: Set<String>,
+        files: List<String>,
         onRow: (String?) -> Unit,
-    ): SqlRuleOutcome =
-        try {
+    ): SqlRuleOutcome {
+        var callerFailure: Exception? = null
+        return try {
             val expectedRows = expectedRows(rule.cardinality)
             val violating = ViolatingRows()
             var rows = 0
@@ -209,7 +220,12 @@ class SqlRuleEngine(
                 while (rs.next()) {
                     rows++
                     val id = rs.getString(1)
-                    onRow(id)
+                    try {
+                        onRow(id)
+                    } catch (e: Exception) {
+                        callerFailure = e
+                        throw e
+                    }
                     if (expectedRows != null) continue
                     val line = lineColumn?.let { rs.position(it) }
                     violating.add(
@@ -228,9 +244,10 @@ class SqlRuleEngine(
                 else -> SqlRuleOutcome.Ran(1, emptyList(), "expected ${describe(rule.cardinality)} row, got $rows")
             }
         } catch (e: Exception) {
-            if (e.isIoError()) throw e
+            if (e === callerFailure || e.isFileFault(files)) throw e
             SqlRuleOutcome.NotRun(e.message)
         }
+    }
 
     private fun <T> Connection.select(
         sql: String,
@@ -354,8 +371,14 @@ class SqlRuleEngine(
      * A file DuckDB could not read or write, such as a full spill directory: the pod's fault, so it
      * is thrown for a retry rather than reported as the rule's or the snapshot's. Out of memory is
      * not, since the same rule exceeds the same limit on every redelivery.
+     *
+     * One of [files], the snapshots', being gone counts too: DuckDB calls that a permission error, as
+     * it does a rule reading a file it may not.
      */
-    private fun Exception.isIoError(): Boolean = this is SQLException && message.orEmpty().startsWith("IO Error")
+    private fun Exception.isFileFault(files: List<String>): Boolean =
+        this is SQLException && (message.orEmpty().startsWith("IO Error") || files.any { Files.notExists(Paths.get(it)) })
+
+    private fun DatalakeSnapshot.files(): List<String> = tables.values.flatten()
 
     internal fun openConnection(): Connection {
         val properties =

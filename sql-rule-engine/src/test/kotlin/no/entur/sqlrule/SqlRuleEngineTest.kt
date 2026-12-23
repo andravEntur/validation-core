@@ -397,6 +397,13 @@ class SqlRuleEngineTest {
     }
 
     @Test
+    fun `a file that is gone before the snapshot is mounted is thrown for a retry, not called unreadable`() {
+        Files.delete(Path.of(snapshot.tables.getValue("refs").single()))
+
+        assertThrows<SQLException> { run("SELECT 1") }
+    }
+
+    @Test
     fun `a snapshot whose Parquet doesn't parse is unreadable`() {
         Files.writeString(Path.of(snapshot.tables.getValue("refs").single()), "not parquet")
 
@@ -506,6 +513,58 @@ class SqlRuleEngineTest {
             ) { it.run(rule("SELECT codespace FROM entities")) }
 
         assertEquals(SqlRuleOutcome.Ran(1, listOf("ATB")), outcome)
+    }
+
+    @Test
+    fun `a file beside the snapshot's own is out of reach`() {
+        val sibling = Files.writeString(Path.of(snapshot.tables.getValue("entities").single()).resolveSibling("secret.txt"), "secret")
+
+        assertTrue(run("SELECT content FROM read_text('$sibling')") is SqlRuleOutcome.NotRun)
+        assertTrue(
+            run("SELECT content FROM read_text('$sibling.missing')") is SqlRuleOutcome.NotRun,
+            "not thrown, or it is retried forever",
+        )
+    }
+
+    @Test
+    fun `an override can't read outside the snapshot, not even while its view is created`() {
+        val sibling = Files.writeString(Path.of(snapshot.tables.getValue("entities").single()).resolveSibling("secret.csv"), "secret\n1")
+
+        val e =
+            assertThrows<SQLException> {
+                engine.withDatalake(
+                    "rutedata",
+                    mapOf("rutedata" to snapshot),
+                    null,
+                    overrides = mapOf("refs" to "SELECT * FROM read_csv('$sibling')"),
+                ) { }
+            }
+        assertTrue("Permission Error" in e.message.orEmpty(), e.message)
+    }
+
+    @Test
+    fun `query rejects a second statement, and leaves the views as they were`() {
+        engine.withDatalake("rutedata", mapOf("rutedata" to snapshot), null) { datalake ->
+            listOf(
+                "SELECT 1); DROP VIEW main.entities; SELECT * FROM (SELECT 1",
+                "SELECT 1); SELECT * FROM (SELECT 1",
+            ).forEach { sql -> assertThrows<IllegalArgumentException> { datalake.query(sql) { } } }
+            assertThrows<SQLException> { datalake.query("SELEC broken") { } }
+            assertTrue(datalake.query("DESCRIBE entities") { it.next() })
+        }
+    }
+
+    @Test
+    fun `what onRow throws is the caller's, not the rule's`() {
+        val failure = IllegalStateException("cancelled")
+
+        val thrown =
+            assertThrows<IllegalStateException> {
+                engine.withDatalake("rutedata", mapOf("rutedata" to snapshot), null) { datalake ->
+                    datalake.run(rule("SELECT full_id FROM entities")) { throw failure }
+                }
+            }
+        assertTrue(thrown === failure)
     }
 
     @Test
